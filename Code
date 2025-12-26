@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Rank & Level Platform (Demo - Fixed)</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #121212; color: #fff; margin:0; padding:0; }
+  header { padding:1em; background:#1f1f1f; text-align:center; }
+  main { padding:1em; }
+  .hidden { display:none; }
+  input, button { padding:0.5em; margin:0.2em; }
+  table { width:100%; border-collapse: collapse; margin-top:1em; }
+  th, td { border:1px solid #333; padding:0.5em; text-align:center; }
+  th { background:#222; }
+  .role-creator { color: gold; font-weight:bold; }
+  .role-admin { color: deepskyblue; font-weight:bold; }
+  .role-player { color: white; }
+  #games button, #community-message { margin-top:0.5em; }
+  #community-feed { border:1px solid #333; padding:1em; height:200px; overflow-y:scroll; background:#1a1a1a; margin-bottom:0.5em; }
+  #tasks-area { margin-top:1em; padding:1em; border:1px solid #333; background:#1a1a1a; }
+  .grid-ttt { display:grid; grid-template-columns:repeat(3,50px); gap:5px; justify-content:center; margin-top:0.5em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Rank & Level Platform</h1>
+</header>
+
+<main>
+
+<!-- LOGIN/SIGNUP -->
+<div id="auth">
+  <h2>Login / Sign Up</h2>
+  <input type="text" id="username" placeholder="Username" autocomplete="username">
+  <input type="password" id="password" placeholder="Password" autocomplete="current-password">
+  <button id="login-btn">Login</button>
+  <button id="signup-btn">Sign Up (Player)</button>
+</div>
+
+<!-- USER INFO -->
+<div id="user-info" class="hidden">
+  <p>Logged in as: <span id="user-name"></span> (<span id="user-role"></span>) | Points: <span id="user-points">0</span></p>
+  <button id="logout-btn">Logout</button>
+</div>
+
+<!-- PLAYER TASKS -->
+<div id="tasks-area" class="hidden"></div>
+
+<!-- ADMIN PANEL -->
+<div id="admin-panel" class="hidden">
+  <h2>Admin Panel</h2>
+  <button id="admin-unlock-btn" class="hidden">Toggle Super Admin</button>
+  <table id="players-table">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>Role</th>
+        <th>Rank</th>
+        <th>Level</th>
+        <th>Points</th>
+        <th>Promote</th>
+        <th>Demote</th>
+        <th>Kick</th>
+        <th>Instant Promote</th>
+        <th>Instant Demote</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<!-- CREATOR SUPER PANEL -->
+<div id="creator-panel" class="hidden">
+  <h2>Creator Super Panel</h2>
+  <button id="create-task-btn">Create Task for Player</button>
+  <table id="creator-table">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>Role</th>
+        <th>Rank</th>
+        <th>Level</th>
+        <th>Points</th>
+        <th>Give Points</th>
+        <th>Instant Promote</th>
+        <th>Instant Demote</th>
+        <th>Kick</th>
+        <th>Force Logout</th>
+        <th>Ban</th>
+        <th>Rank/Level Edit</th>
+        <th>Grant Admin</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<!-- MINI-GAMES -->
+<div id="games" class="hidden">
+  <h2>Mini-Games</h2>
+  <button id="start-guess-btn">Number Guessing Game</button>
+  <button id="start-ttt-btn">Tic-Tac-Toe</button>
+  <div id="game-area"></div>
+</div>
+
+<!-- COMMUNITY PAGE -->
+<div id="community-page" class="hidden">
+  <h2>Community Page</h2>
+  <div id="community-feed" aria-live="polite"></div>
+  <input type="text" id="community-message" placeholder="Type a message" style="width:70%;">
+  <button id="post-message-btn">Post</button>
+</div>
+
+<script>
+/* ===== RANKS & LEVELS ===== */
+const ranks = ["Unranked","New Recruit","Novice","Bronze","Copper","Silver","Iron","Gold","Sapphire","Diamond","Platinum","Obsidian","Emerald","Master","Grand Master","Elite","Vanguard","Champion","Paragon","Challenger","Unreal","Radiator","Predator","Onyx","Apex","Sovereign","MASTER SUPREME"];
+const levels = ["Recruit","Scout","Soldier","Commander","General"];
+
+/* ===== STATE =====
+   For demo purposes we keep data client-side.
+   WARNING: This is insecure for production. Move to server for real use.
+*/
+let users = [
+  {name:"admin", password:"adminpass", role:"admin", rank:9, level:4, points:0},
+  {name:"creator", password:"creatorpass", role:"creator", rank:26, level:4, points:0}
+];
+let currentUser = null;
+let communityPosts = [];
+let tasks = [];
+
+/* Persist/load demo state to localStorage to make the demo friendlier across reloads */
+function saveState(){
+  try {
+    localStorage.setItem('demo_users', JSON.stringify(users));
+    localStorage.setItem('demo_tasks', JSON.stringify(tasks));
+    localStorage.setItem('demo_posts', JSON.stringify(communityPosts));
+  } catch(e){ /* ignore storage errors */ }
+}
+function loadState(){
+  try {
+    const u = JSON.parse(localStorage.getItem('demo_users') || 'null');
+    const t = JSON.parse(localStorage.getItem('demo_tasks') || 'null');
+    const p = JSON.parse(localStorage.getItem('demo_posts') || 'null');
+    if(Array.isArray(u)) users = u;
+    if(Array.isArray(t)) tasks = t;
+    if(Array.isArray(p)) communityPosts = p;
+  } catch(e){ /* ignore parse errors */ }
+}
+loadState();
+
+/* ===== UTIL ===== */
+function el(tag, props = {}, children = []) {
+  const e = document.createElement(tag);
+  Object.entries(props).forEach(([k, v]) => {
+    if(k === 'class') e.className = v;
+    else if(k === 'text') e.textContent = v;
+    else if(k.startsWith('on') && typeof v === 'function') e.addEventListener(k.substring(2), v);
+    else e.setAttribute(k, v);
+  });
+  (Array.isArray(children) ? children : [children]).forEach(c => {
+    if (typeof c === 'string') e.appendChild(document.createTextNode(c));
+    else if (c instanceof Node) e.appendChild(c);
+  });
+  return e;
+}
+
+/* ===== AUTH ===== */
+function login(){
+  const username = (document.getElementById("username").value || "").trim();
+  const password = document.getElementById("password").value || "";
+  if(!username || !password){ alert("Enter username and password"); return; }
+  const user = users.find(u => u.name === username && u.password === password);
+  if(!user){ alert("Invalid credentials"); return; }
+  if(user.banned){ alert("Banned user."); return; }
+  currentUser = {...user}; // snapshot for UI
+  finishLogin();
+}
+function signup(){
+  const username = (document.getElementById("username").value || "").trim();
+  const password = document.getElementById("password").value || "";
+  if(!username || !password){ alert("Enter username/password"); return; }
+  if(users.find(u => u.name === username)){ alert("Username exists"); return; }
+  const newUser = {name:username, password, role:"player", rank:0, level:0, points:0};
+  users.push(newUser);
+  saveState();
+  alert("Player account created!");
+}
+function finishLogin(){
+  document.getElementById("auth").classList.add("hidden");
+  document.getElementById("user-info").classList.remove("hidden");
+  document.getElementById("tasks-area").classList.remove("hidden");
+  document.getElementById("user-name").textContent = currentUser.name;
+  document.getElementById("user-role").textContent = currentUser.role;
+  document.getElementById("user-points").textContent = currentUser.points;
+  // show/hide panels based on role
+  if(currentUser.role === "admin" || currentUser.role === "creator"){
+    document.getElementById("admin-panel").classList.remove("hidden");
+  } else {
+    document.getElementById("admin-panel").classList.add("hidden");
+  }
+  if(currentUser.role === "creator"){
+    document.getElementById("creator-panel").classList.remove("hidden");
+  } else {
+    document.getElementById("creator-panel").classList.add("hidden");
+  }
+  document.getElementById("games").classList.remove("hidden");
+  document.getElementById("community-page").classList.remove("hidden");
+  updatePlayerTable();
+  updateCreatorTable();
+  showTasks();
+  renderCommunity();
+}
+function logout(){
+  currentUser = null;
+  document.getElementById("auth").classList.remove("hidden");
+  document.getElementById("user-info").classList.add("hidden");
+  document.getElementById("tasks-area").classList.add("hidden");
+  document.getElementById("admin-panel").classList.add("hidden");
+  document.getElementById("creator-panel").classList.add("hidden");
+  document.getElementById("games").classList.add("hidden");
+  document.getElementById("community-page").classList.add("hidden");
+  document.getElementById("user-name").textContent = "";
+  document.getElementById("user-role").textContent = "";
+  document.getElementById("user-points").textContent = "0";
+}
+
+/* ===== POINTS SYSTEM ===== */
+function completeTask(name, pointsEarned){
+  if(!name || typeof pointsEarned !== 'number' || pointsEarned <= 0) return;
+  const user = users.find(u => u.name === name);
+  if(!user) return;
+  user.points = (user.points || 0) + pointsEarned;
+  // If logged-in user is the same, update currentUser snapshot and UI
+  if(currentUser && currentUser.name === name){
+    currentUser.points = user.points;
+    document.getElementById("user-points").textContent = user.points;
+  }
+  saveState();
+  updatePlayerTable();
+  updateCreatorTable();
+}
+
+/* ===== TASK SYSTEM ===== */
+function createTaskForPlayer(assignedTo, desc, pts){
+  if(!assignedTo || !desc || !Number.isInteger(pts) || pts <= 0) return false;
+  const player = users.find(u => u.name === assignedTo);
+  if(!player) return false;
+  const newTask = {id: Date.now(), description: desc, points: pts, assignedTo, completed:false};
+  tasks.push(newTask);
+  saveState();
+  return true;
+}
+function createTask(){
+  // Only creator allowed in the demo to create tasks
+  if(!currentUser || currentUser.role !== "creator"){ alert("Only creator can create tasks."); return; }
+  const player = prompt("Assign task to which player?");
+  if(!player || !users.find(u => u.name === player)){ alert("Player not found"); return; }
+  const desc = prompt("Task description?");
+  const pts = parseInt(prompt("Points for completing task?"), 10);
+  if(!desc || isNaN(pts) || pts <= 0){ alert("Invalid input"); return; }
+  createTaskForPlayer(player, desc, pts);
+  alert("Task created!");
+}
+function showTasks(){
+  const container = document.getElementById("tasks-area");
+  container.innerHTML = "";
+  if(!currentUser) return;
+  if(currentUser.role !== "player"){
+    container.classList.remove("hidden");
+    container.innerHTML = "<p>No personal tasks to show (not a player).</p>";
+    return;
+  }
+  let html = el('div', {}, [
+    el('h3', {text: "Your Tasks"})
+  ]);
+  const ul = el('ul');
+  tasks.filter(t => t.assignedTo === currentUser.name && !t.completed).forEach(t => {
+    const li = el('li');
+    const btn = el('button', {text: `Complete (${t.points} pts)`});
+    btn.addEventListener('click', () => completeTaskById(t.id));
+    li.appendChild(document.createTextNode(`${t.description} - ${t.points} pts `));
+    li.appendChild(btn);
+    ul.appendChild(li);
+  });
+  html.appendChild(ul);
+  container.appendChild(html);
+}
+function completeTaskById(id){
+  if(!currentUser) return;
+  const task = tasks.find(t => t.id === id);
+  if(!task || task.completed) return;
+  if(task.assignedTo !== currentUser.name){ alert("Not your task"); return; }
+  task.completed = true;
+  completeTask(currentUser.name, task.points);
+  saveState();
+  showTasks();
+  alert(`You earned ${task.points} points for completing "${task.description}"!`);
+}
+
+/* ===== ADMIN PANEL ===== */
+function updatePlayerTable(){
+  const tbody = document.querySelector("#players-table tbody");
+  tbody.innerHTML = "";
+  const visibleUsers = users.slice(); // array copy
+  visibleUsers.forEach(user => {
+    // Do not show creator row to non-creator if you want to hide; demo keeps visibility consistent
+    if(user.role === "creator" && !(currentUser && currentUser.role === "creator")) {
+      // optional: skip; we'll show role but hide some controls below
+    }
+    const tr = el('tr');
+    tr.appendChild(el('td', {text: user.name}));
+    tr.appendChild(el('td', {text: user.role, class: `role-${user.role}`}));
+    tr.appendChild(el('td', {text: ranks[user.rank] || "Unknown"}));
+    tr.appendChild(el('td', {text: levels[user.level] || "Unknown"}));
+    tr.appendChild(el('td', {text: String(user.points || 0)}));
+
+    // Promote
+    const promoteCell = el('td');
+    const promoteBtn = el('button', {text: '▲'});
+    promoteBtn.disabled = !canPromote(user);
+    promoteBtn.addEventListener('click', () => promote(user.name));
+    promoteCell.appendChild(promoteBtn);
+    tr.appendChild(promoteCell);
+
+    // Demote
+    const demoteCell = el('td');
+    const demoteBtn = el('button', {text: '▼'});
+    demoteBtn.disabled = !canDemote(user);
+    demoteBtn.addEventListener('click', () => demote(user.name));
+    demoteCell.appendChild(demoteBtn);
+    tr.appendChild(demoteCell);
+
+    // Kick
+    const kickCell = el('td');
+    if(currentUser && (currentUser.role === "creator" || currentUser.superAdmin)){
+      const kickBtn = el('button', {text: 'Kick'});
+      kickBtn.addEventListener('click', () => kickUser(user.name));
+      kickCell.appendChild(kickBtn);
+    }
+    tr.appendChild(kickCell);
+
+    // Instant Promote
+    const ipCell = el('td');
+    if(currentUser && (currentUser.role === "creator" || currentUser.superAdmin)){
+      const ipBtn = el('button', {text: '▲'});
+      ipBtn.addEventListener('click', () => instantPromote(user.name));
+      ipCell.appendChild(ipBtn);
+    }
+    tr.appendChild(ipCell);
+
+    // Instant Demote
+    const idCell = el('td');
+    if(currentUser && (currentUser.role === "creator" || currentUser.superAdmin)){
+      const idBtn = el('button', {text: '▼'});
+      idBtn.addEventListener('click', () => instantDemote(user.name));
+      idCell.appendChild(idBtn);
+    }
+    tr.appendChild(idCell);
+
+    tbody.appendChild(tr);
+  });
+}
+function canPromote(user){
+  if(!currentUser) return false;
+  if(currentUser.role === "creator") return user.role !== "creator";
+  if(currentUser.role === "admin") return user.role === "player" && user.rank < 9;
+  return false;
+}
+function canDemote(user){
+  if(!currentUser) return false;
+  if(currentUser.role === "creator") return user.role !== "creator";
+  if(currentUser.role === "admin") return user.role === "player" && user.rank <= 9;
+  return false;
+}
+function promote(name){
+  if(!currentUser) return;
+  const user = users.find(u => u.name === name);
+  if(!user) return;
+  if(!canPromote(user)){ alert("Not allowed"); return; }
+  if(user.level < levels.length - 1) user.level++;
+  else { user.rank = Math.min(ranks.length -1, (user.rank || 0) + 1); user.level = 0; }
+  saveState();
+  updatePlayerTable(); updateCreatorTable();
+}
+function demote(name){
+  if(!currentUser) return;
+  const user = users.find(u => u.name === name);
+  if(!user) return;
+  if(!canDemote(user)){ alert("Not allowed"); return; }
+  if(user.level > 0) user.level--;
+  else { user.rank = Math.max(0, (user.rank || 0) - 1); user.level = levels.length - 1; }
+  saveState();
+  updatePlayerTable(); updateCreatorTable();
+}
+function toggleSuperAdmin(){
+  if(!currentUser) return;
+  if(currentUser.role !== "creator"){ alert("Only creator can toggle super admin"); return; }
+  currentUser.superAdmin = !currentUser.superAdmin;
+  // Reflect flag back to stored user
+  const stored = users.find(u => u.name === currentUser.name);
+  if(stored) stored.superAdmin = currentUser.superAdmin;
+  saveState();
+  updatePlayerTable();
+  alert("Super Admin toggled: " + (currentUser.superAdmin ? "ON" : "OFF"));
+}
+
+/* ===== CREATOR PANEL ===== */
+function updateCreatorTable(){
+  const tbody = document.querySelector("#creator-table tbody");
+  if(!tbody) return;
+  tbody.innerHTML = "";
+  // Only creator sees this panel in the UI; do nothing if not creator
+  if(!(currentUser && currentUser.role === "creator")) return;
+  users.forEach(user => {
+    if(user.role === "creator") return; // don't edit self here
+    const tr = el('tr');
+    tr.appendChild(el('td', {text: user.name}));
+    tr.appendChild(el('td', {text: user.role, class: `role-${user.role}`}));
+    tr.appendChild(el('td', {text: ranks[user.rank] || "Unknown"}));
+    tr.appendChild(el('td', {text: levels[user.level] || "Unknown"}));
+    tr.appendChild(el('td', {text: String(user.points || 0)}));
+
+    // Give Points
+    const giveCell = el('td');
+    const giveBtn = el('button', {text: 'Give Points'});
+    giveBtn.addEventListener('click', () => {
+      const pts = parseInt(prompt(`Enter points to give ${user.name}:`, "0"), 10);
+      if(isNaN(pts) || pts <= 0){ alert("Invalid points"); return; }
+      user.points = (user.points || 0) + pts;
+      saveState();
+      updatePlayerTable(); updateCreatorTable();
+      if(currentUser && currentUser.name === user.name) document.getElementById("user-points").textContent = user.points;
+    });
+    giveCell.appendChild(giveBtn);
+    tr.appendChild(giveCell);
+
+    // Instant Promote
+    const ipCell = el('td');
+    const ipBtn = el('button', {text: '▲'});
+    ipBtn.addEventListener('click', () => instantPromote(user.name));
+    ipCell.appendChild(ipBtn);
+    tr.appendChild(ipCell);
+
+    // Instant Demote
+    const idCell = el('td');
+    const idBtn = el('button', {text: '▼'});
+    idBtn.addEventListener('click', () => instantDemote(user.name));
+    idCell.appendChild(idBtn);
+    tr.appendChild(idCell);
+
+    // Kick
+    const kickCell = el('td');
+    const kickBtn = el('button', {text: 'Kick'});
+    kickBtn.addEventListener('click', () => kickUser(user.name));
+    kickCell.appendChild(kickBtn);
+    tr.appendChild(kickCell);
+
+    // Force Logout (client-side demo)
+    const flogCell = el('td');
+    const flogBtn = el('button', {text: 'Logout'});
+    flogBtn.addEventListener('click', () => {
+      if(currentUser && currentUser.name === user.name) { alert("Cannot force logout yourself."); return; }
+      alert(`${user.name} has been logged out (demo).`);
+    });
+    flogCell.appendChild(flogBtn);
+    tr.appendChild(flogCell);
+
+    // Ban
+    const banCell = el('td');
+    const banBtn = el('button', {text: 'Ban'});
+    banBtn.addEventListener('click', () => {
+      const stored = users.find(u => u.name === user.name);
+      if(stored){ stored.banned = true; saveState(); alert(`${user.name} is banned!`); updatePlayerTable(); updateCreatorTable(); }
+    });
+    banCell.appendChild(banBtn);
+    tr.appendChild(banCell);
+
+    // Rank/Level Edit
+    const editCell = el('td');
+    const editBtn = el('button', {text: 'Edit'});
+    editBtn.addEventListener('click', () => {
+      const r = parseInt(prompt(`Rank 0-${ranks.length-1}`, String(user.rank || 0)), 10);
+      const l = parseInt(prompt("Level 0-4", String(user.level || 0)), 10);
+      if(isNaN(r) || isNaN(l)){ alert("Invalid"); return; }
+      user.rank = Math.min(Math.max(r,0), ranks.length-1);
+      user.level = Math.min(Math.max(l,0), levels.length-1);
+      saveState();
+      updatePlayerTable(); updateCreatorTable();
+    });
+    editCell.appendChild(editBtn);
+    tr.appendChild(editCell);
+
+    // Grant Admin
+    const gaCell = el('td');
+    const gaBtn = el('button', {text: 'Grant Admin'});
+    gaBtn.addEventListener('click', () => {
+      const stored = users.find(u => u.name === user.name);
+      if(stored){ stored.role = "admin"; saveState(); updatePlayerTable(); updateCreatorTable(); }
+    });
+    gaCell.appendChild(gaBtn);
+    tr.appendChild(gaCell);
+
+    tbody.appendChild(tr);
+  });
+}
+function instantPromote(name){
+  const user = users.find(u => u.name === name);
+  if(!user) return;
+  user.rank = Math.max(0, ranks.length - 1);
+  user.level = Math.max(0, levels.length - 1);
+  saveState();
+  updatePlayerTable(); updateCreatorTable();
+}
+function instantDemote(name){
+  const user = users.find(u => u.name === name);
+  if(!user) return;
+  user.rank = 0; user.level = 0;
+  saveState();
+  updatePlayerTable(); updateCreatorTable();
+}
+function kickUser(name){
+  const idx = users.findIndex(u => u.name === name);
+  if(idx === -1) return;
+  // For demo: remove user
+  users.splice(idx, 1);
+  saveState();
+  updatePlayerTable(); updateCreatorTable();
+}
+
+/* ===== MINI-GAMES ===== */
+let guessNumber = 0;
+function startGuessGame(){
+  guessNumber = Math.floor(Math.random() * 10) + 1;
+  const area = document.getElementById("game-area");
+  area.innerHTML = "";
+  area.appendChild(el('h3', {text: "Number Guessing Game"}));
+  const input = el('input', {type: 'number', id: 'guess', min:1, max:10, placeholder:'1-10'});
+  const btn = el('button', {text: 'Guess'});
+  const feedback = el('p', {text: ''});
+  btn.addEventListener('click', () => checkGuess(input, feedback));
+  area.appendChild(input); area.appendChild(btn); area.appendChild(feedback);
+}
+function checkGuess(inputEl, feedbackEl){
+  const raw = inputEl.value;
+  const g = Number(raw);
+  if(!currentUser){ alert("Please login to earn points."); return; }
+  if(!Number.isFinite(g) || g < 1 || g > 10){ feedbackEl.textContent = "Enter 1-10"; return; }
+  if(g < guessNumber) feedbackEl.textContent = "Too low!";
+  else if(g > guessNumber) feedbackEl.textContent = "Too high!";
+  else {
+    feedbackEl.textContent = "Correct!";
+    guessNumber = Math.floor(Math.random() * 10) + 1;
+    completeTask(currentUser.name, 5);
+    alert("You earned 5 points!");
+  }
+}
+
+/* Tic-Tac-Toe */
+let board = Array(9).fill("");
+let currentTurn = "X";
+function startTicTacToe(){
+  board = Array(9).fill("");
+  currentTurn = "X";
+  renderBoard();
+}
+function renderBoard(){
+  const area = document.getElementById("game-area");
+  area.innerHTML = "";
+  area.appendChild(el('h3', {text: 'Tic-Tac-Toe'}));
+  const grid = el('div', {class: 'grid-ttt'});
+  board.forEach((cellVal, i) => {
+    const btn = el('button', {text: cellVal || ''});
+    btn.style.width = '50px';
+    btn.style.height = '50px';
+    btn.addEventListener('click', () => {
+      if(board[i]) return; // already filled
+      board[i] = currentTurn;
+      // update UI button text
+      btn.textContent = board[i];
+      if(checkWinner()) return;
+      currentTurn = currentTurn === "X" ? "O" : "X";
+    });
+    grid.appendChild(btn);
+  });
+  area.appendChild(grid);
+}
+function checkWinner(){
+  const combos = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+  for(const c of combos){
+    const a = board[c[0]], b = board[c[1]], d = board[c[2]];
+    if(a && a === b && b === d){
+      alert(`${a} wins! You earned 10 points!`);
+      if(currentUser) completeTask(currentUser.name, 10);
+      board.fill("");
+      renderBoard();
+      return true;
+    }
+  }
+  // no winner yet
+  return false;
+}
+
+/* ===== COMMUNITY PAGE ===== */
+function renderCommunity(){
+  const feed = document.getElementById("community-feed");
+  feed.innerHTML = "";
+  communityPosts.forEach((p, i) => {
+    const div = el('div', {}, []);
+    div.style.borderBottom = "1px solid #333";
+    div.style.padding = "0.2em 0";
+    const author = el('strong', {text: p.author});
+    author.style.color = p.role === "creator" ? "gold" : p.role === "admin" ? "deepskyblue" : "white";
+    const text = el('span', {text: ` ${p.text}`});
+    div.appendChild(author); div.appendChild(text);
+    if(currentUser && (currentUser.role === "creator" || currentUser.role === "admin")){
+      const delBtn = el('button', {text: 'Delete'});
+      delBtn.style.marginLeft = '1em';
+      delBtn.addEventListener('click', () => {
+        communityPosts.splice(i,1); saveState(); renderCommunity();
+      });
+      div.appendChild(delBtn);
+    }
+    feed.appendChild(div);
+  });
+}
+function postMessage(){
+  if(!currentUser){ alert("Login to post messages."); return; }
+  const t = (document.getElementById("community-message").value || "").trim();
+  if(!t){ return; }
+  if(t.length > 500){ alert("Message too long (max 500 chars)."); return; }
+  communityPosts.push({author: currentUser.name, role: currentUser.role, text: t});
+  document.getElementById("community-message").value = "";
+  saveState();
+  renderCommunity();
+}
+
+/* ===== UI HOOKUP ===== */
+document.getElementById('login-btn').addEventListener('click', login);
+document.getElementById('signup-btn').addEventListener('click', signup);
+document.getElementById('logout-btn').addEventListener('click', logout);
+document.getElementById('start-guess-btn').addEventListener('click', startGuessGame);
+document.getElementById('start-ttt-btn').addEventListener('click', startTicTacToe);
+document.getElementById('post-message-btn').addEventListener('click', postMessage);
+document.getElementById('create-task-btn').addEventListener('click', createTask);
+document.getElementById('admin-unlock-btn').addEventListener('click', toggleSuperAdmin);
+/* Keep UI in sync when page loads if already logged-in in demo snapshot (not persisted across sessions for currentUser) */
+updatePlayerTable();
+updateCreatorTable();
+renderCommunity();
+</script>
+</main>
+</body>
+</html>
